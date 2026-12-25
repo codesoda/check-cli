@@ -26,7 +26,7 @@ test("capture", async ({ ws, page }) => {
   await expect(card(page, db)).toBeVisible();
   await shot("questions");
   await shot("desktop", 1440, 900);
-  await shot("narrow", 390, 844);
+  await shot("narrow", 390, 780);
 
   await card(page, db).getByRole("button", { name: "Postgres" }).click();
   await card(page, ship).getByRole("textbox").fill("Only after a verified backup.");
@@ -37,6 +37,9 @@ test("capture", async ({ ws, page }) => {
   await card(page, ship).locator("summary").click();
   await shot("answered");
 
+  // Collapse the answered cards so the tree is in view.
+  await card(page, db).locator("summary").click();
+  await card(page, ship).locator("summary").click();
   await page.getByLabel("Tree").check();
   await card(page, load).locator("summary").click();
   await page.evaluate(() => window.scrollTo(0, 0));
@@ -51,8 +54,15 @@ test("capture", async ({ ws, page }) => {
   ws.run("done", db, "Use Postgres");
   ws.run("done", sub, "Migration 0042, reversible");
   await page.getByLabel("Show resolved").check();
-  await card(page, db).locator("summary").click();
-  await card(page, sub).locator("summary").click();
+  await expect(page.locator(".card.done")).toHaveCount(2);
+  await page.getByLabel("Tree").check();
+  for (const id of [db, sub]) {
+    if (!(await card(page, id).locator("details").evaluate((d) => d.open))) await card(page, id).locator("summary").click();
+    await expect(card(page, id)).toContainText("Resolution:");
+  }
+  for (const id of [ship, load, retry]) {
+    if (await card(page, id).locator("details").evaluate((d) => d.open)) await card(page, id).locator("summary").click();
+  }
   await page.evaluate(() => window.scrollTo(0, 0));
-  await shot("resolved", 480, 1150);
+  await shot("resolved", 480, 1100);
 });
