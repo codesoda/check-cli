@@ -26,7 +26,6 @@ test("agent and human complete a session, then replay it", async ({ ws, page }) 
 
   await card(page, approval).getByRole("button", { name: "No" }).click();
   expect((await watcher.event("item.responded", approval)).data.response).toBe("No");
-  await card(page, approval).locator("summary").click();
   await card(page, approval).getByRole("textbox").fill("Not before backups");
   await card(page, approval).getByRole("button", { name: "Comment" }).click();
   await watcher.event("item.commented", approval);

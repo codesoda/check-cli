@@ -102,7 +102,7 @@ Titles, types and assignees are single lines (titles up to 500 characters, types
 
 ## Browser panel
 
-The panel is built to sit beside a terminal. Items that wait for you come first. An item waits for you when it has no response and it is assigned to `user`, or it is an unassigned `question` or `approval`.
+The panel is built to sit beside a terminal. Items that wait for you come first, and stay where they are after you answer, until you reload. An item waits for you when it has no response and it is assigned to `user`, or it is an unassigned `question` or `approval`.
 
 You can answer in free text, pick a suggested option, approve or reject, comment, add items, complete and reopen, filter by type and assignee, view the tree, and read the history. Approvals without options get **Approve** and **Reject**. Follow-ups without options get **Do now**, **Create issue**, **Defer** and **Dismiss**. These buttons only record your choice. The agent acts on it.
 

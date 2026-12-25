@@ -169,3 +169,16 @@ test("text typed while Add is pending is kept", async ({ ws, page }) => {
   await expect(page.locator(".card")).toHaveCount(1);
   await expect(title).toHaveValue("second, not yet sent");
 });
+
+test("answering does not move the next question", async ({ ws, page }) => {
+  const p = ws.run("init", "Steady");
+  const first = ws.add(p, "First?", "--type", "approval");
+  const second = ws.add(p, "Second?", "--type", "approval");
+  await page.goto(`${ws.url}/${p}`);
+  const next = card(page, second).getByRole("button", { name: "Reject" });
+  const before = await next.boundingBox();
+  await card(page, first).getByRole("button", { name: "Approve" }).click();
+  await expect(card(page, first)).toContainText("Response: approved");
+  await expect(card(page, first).getByRole("button", { name: "Approve" })).toBeVisible();
+  expect(Math.abs((await next.boundingBox()).y - before.y)).toBeLessThanOrEqual(40);
+});

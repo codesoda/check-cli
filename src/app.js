@@ -7,6 +7,9 @@ let prefix = location.pathname.slice(1);
 try { prefix = decodeURIComponent(prefix); } catch { /* keep the raw text */ }
 const cards = new Map(); // item ID -> card, kept so inputs survive updates
 const expanded = new Map(); // item ID -> the user's open/closed choice
+// Items that have waited for the user on this page. They stay put once answered,
+// so that nothing moves from under the pointer.
+const held = new Set();
 let state = null;
 let etag = null;
 let refreshing = false;
@@ -132,7 +135,8 @@ function updateCard(card, item, archived) {
   const children = Object.values(state.lists[prefix].items).filter((c) => c.parent === id && c.status !== "removed").map((c) => c.id);
   const relationStates = [item.parent, ...item.depends_on, ...children].filter(Boolean).map((r) => [findItem(r)?.title, findItem(r)?.status]);
   const signature = JSON.stringify([item, archived, blocked, waiting, children, relationStates]);
-  const open = expanded.has(id) ? expanded.get(id) : waiting || location.hash === `#${id}`;
+  const inPlace = held.has(id) && item.status === "open";
+  const open = expanded.has(id) ? expanded.get(id) : waiting || inPlace || location.hash === `#${id}`;
   // Never close a card that the user is writing in.
   const writing = card.details.open && (document.activeElement === card.input || !!card.input.value.trim());
   if (card.details.open !== open && !writing) card.details.open = open;
@@ -270,7 +274,8 @@ function renderItems(list) {
     };
     for (const item of visible.filter((i) => !shown.has(i.parent))) walk(item, 0);
   } else {
-    const first = list.archived ? [] : visible.filter(needsUser);
+    visible.filter(needsUser).forEach((i) => held.add(i.id));
+    const first = list.archived ? [] : visible.filter((i) => i.status === "open" && held.has(i.id));
     if (first.length) {
       nodes.push(heading("Waiting for you"));
       first.forEach((i) => place(i, 0));

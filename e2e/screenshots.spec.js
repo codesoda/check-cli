@@ -33,8 +33,6 @@ test("capture", async ({ ws, page }) => {
   await card(page, ship).getByRole("button", { name: "Comment" }).click();
   await card(page, ship).getByRole("button", { name: "Approve" }).click();
   await expect(card(page, ship)).toContainText("Response: approved");
-  await card(page, db).locator("summary").click();
-  await card(page, ship).locator("summary").click();
   await shot("answered");
 
   // Collapse the answered cards so the tree is in view.

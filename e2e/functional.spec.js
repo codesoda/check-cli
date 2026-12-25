@@ -31,7 +31,6 @@ test("add, answer free text, choose, approve, reject, offer another answer", asy
   await expect(card(page, choice)).toContainText("Response: SQLite");
   expect(ws.show(choice).status).toBe("open");
   // An alternative free-text answer replaces the choice.
-  await card(page, choice).locator("summary").click();
   await card(page, choice).getByRole("textbox").fill("DuckDB, actually");
   await card(page, choice).getByRole("button", { name: "Respond" }).click();
   await expect(card(page, choice)).toContainText("Response: DuckDB, actually");
