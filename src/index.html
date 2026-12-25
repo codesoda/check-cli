@@ -1,11 +1,44 @@
-<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Check</title><style>
-:root{color-scheme:light dark;font:15px system-ui}body{max-width:760px;margin:24px auto;padding:0 16px}header{display:flex;align-items:center;gap:12px}header span{margin-left:auto;font-size:12px}a{color:inherit}h1{font-size:24px}h2{font-size:16px;margin-top:26px}article{border:1px solid #8885;border-radius:9px;padding:14px;margin:8px 0}small{opacity:.7}p{white-space:pre-wrap;margin:8px 0}textarea{display:block;width:100%;box-sizing:border-box;margin:10px 0;padding:8px;font:inherit}button,select{font:inherit;padding:6px 10px;margin:3px;border:1px solid #8887;border-radius:5px;cursor:pointer}button.primary{background:#176b50;color:white}#error{color:#d44}nav{display:flex;gap:8px;flex-wrap:wrap}progress{width:100%}.resolved{opacity:.7}</style><body><header><a href="/">✓ Check</a><span id="connection">Connecting</span></header><h1 id="title"></h1><nav><select id="filter"><option value="">All types</option></select><label><input id="resolved" type="checkbox"> Show resolved</label></nav><p id="error" role="alert"></p><main id="content"></main><script>
-const $=id=>document.getElementById(id), prefix=decodeURIComponent(location.pathname.slice(1)), drafts=new Map();let state,seq=-1,busy=false;
-function el(tag,text,parent){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(parent)parent.append(n);return n}
-function button(parent,label,fn,primary=false){const b=el('button',label,parent);if(primary)b.className='primary';b.onclick=fn;return b}
-async function action(id,action,data={}){try{const r=await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,action,data})});const j=await r.json();if(!r.ok)throw Error(j.error);drafts.delete(id);await refresh(true)}catch(e){$('error').textContent=e.message}}
-function render(){const root=$('content');root.replaceChildren();const list=state.lists[prefix];$('title').textContent=prefix?(list?.title||'Unknown checklist'):'Checklists';if(!prefix){for(const [p,l] of Object.entries(state.lists)){const a=el('a',l.title,el('p',undefined,root));a.href='/'+encodeURIComponent(p);el('small',' · '+p+(l.archived?' · archived':''),a.parentNode)}return}if(!list)return;const items=Object.values(list.items).filter(i=>i.status!=='removed');const types=[...new Set(items.map(i=>i.type))];const selected=$('filter').value;$('filter').replaceChildren(new Option('All types',''),...types.map(t=>new Option(t,t)));$('filter').value=types.includes(selected)?selected:'';const done=items.filter(i=>i.status==='done').length;el('small',`${done}/${items.length} resolved`,root);const progress=el('progress',undefined,root);progress.max=items.length||1;progress.value=done;
-for(const type of types){if($('filter').value&&$('filter').value!==type)continue;const group=items.filter(i=>i.type===type&&($('resolved').checked||i.status==='open'));if(!group.length)continue;el('h2',type,root);for(const i of group){const a=el('article',undefined,root);a.id=i.id;if(i.status==='done')a.className='resolved';el('small',i.id+' · '+(i.assignee||'unassigned')+(i.parent?' · child of '+i.parent:''),a);el('p',i.title,a);if(i.detail)el('p',i.detail,a);if(i.depends_on.length)el('small','Depends on: '+i.depends_on.join(', '),a);for(const c of i.comments)el('p',c.actor+': '+c.text,a);if(i.response!==null)el('p','Response: '+i.response,a);if(i.resolution!==null)el('p','Resolution: '+i.resolution,a);if(i.status==='done'){button(a,'Reopen',()=>action(i.id,'reopen'));continue}for(const option of i.options)button(a,option,()=>action(i.id,'respond',{response:option}),true);const input=el('textarea',undefined,a);input.placeholder='Answer or comment';input.value=drafts.get(i.id)||'';input.oninput=()=>drafts.set(i.id,input.value);button(a,'Respond',()=>{if(input.value.trim())action(i.id,'respond',{response:input.value})},true);button(a,'Comment',()=>{if(input.value.trim())action(i.id,'comment',{comment:input.value})});button(a,'Complete',()=>action(i.id,'done',{resolution:input.value||i.response}));}}}
-async function refresh(force=false){if(busy&&!force)return;busy=true;try{const r=await fetch('/api/state',{cache:'no-store'});if(!r.ok)throw Error('Cannot read workspace');const next=await r.json();$('connection').textContent='● Live';if(force||next.seq!==seq){state=next;seq=next.seq;const active=document.activeElement;const id=active?.closest('article')?.id;const start=active?.selectionStart;render();if(id&&active.tagName==='TEXTAREA'){const t=document.getElementById(id)?.querySelector('textarea');if(t){t.focus();t.setSelectionRange(start,start)}}}$('error').textContent=''}catch(e){$('connection').textContent='Disconnected';$('error').textContent=e.message}finally{busy=false}}
-$('filter').onchange=()=>state&&render();$('resolved').onchange=()=>state&&render();refresh();setInterval(refresh,500);
-</script></body></html>
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Check</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <a href="/">✓ Check</a>
+  <span id="connection" role="status">Connecting</span>
+</header>
+<h1 id="title">Loading…</h1>
+<div id="summary"></div>
+<p id="error" role="alert" hidden></p>
+<div id="tools" hidden>
+  <nav aria-label="Filters">
+    <select id="type" aria-label="Filter by type"></select>
+    <select id="assignee" aria-label="Filter by assignee"></select>
+    <label><input id="resolved" type="checkbox"> Show resolved</label>
+    <label><input id="tree" type="checkbox"> Tree</label>
+  </nav>
+  <details id="adder">
+    <summary>Add item</summary>
+    <form id="add">
+      <input name="title" aria-label="Title" placeholder="Title" maxlength="500" required>
+      <input name="type" aria-label="Type" placeholder="Type" list="types" value="item" maxlength="64" required>
+      <input name="assignee" aria-label="Assignee" placeholder="Assignee (optional)" maxlength="64">
+      <textarea name="detail" aria-label="Detail" placeholder="Detail (optional)" maxlength="20000"></textarea>
+      <button class="primary">Add</button>
+      <datalist id="types"></datalist>
+    </form>
+  </details>
+</div>
+<main id="content"></main>
+<details id="log" hidden>
+  <summary>History</summary>
+  <ol id="events"></ol>
+</details>
+<script src="/app.js"></script>
+</body>
+</html>

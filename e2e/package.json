@@ -1,0 +1,12 @@
+{
+  "name": "check-e2e",
+  "private": true,
+  "description": "Development-only browser tests. Check has no Node runtime dependency.",
+  "scripts": {
+    "test": "playwright test",
+    "screenshots": "SCREENSHOTS=1 playwright test screenshots --project=chromium"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.57.0"
+  }
+}
