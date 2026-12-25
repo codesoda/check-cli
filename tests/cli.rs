@@ -248,3 +248,35 @@ fn closed_pipe_is_quiet() {
         String::from_utf8_lossy(&out.stderr)
     );
 }
+
+/// Writers and readers together, repeated. On Windows a replace can collide
+/// with another process that has the file open.
+#[test]
+fn replacing_the_file_survives_concurrent_access() {
+    let (d, p) = workspace();
+    for round in 0..8 {
+        let children: Vec<_> = (0..40)
+            .map(|n| {
+                let args: &[&str] = if n % 2 == 0 {
+                    &["add", &p, "x"]
+                } else {
+                    &["list", &p]
+                };
+                command(d.path(), args)
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::piped())
+                    .spawn()
+                    .unwrap()
+            })
+            .collect();
+        let errors: Vec<String> = children
+            .into_iter()
+            .map(|c| c.wait_with_output().unwrap())
+            .filter(|o| !o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stderr).into_owned())
+            .collect();
+        let exists = d.path().join(".check.json").exists();
+        assert!(errors.is_empty(), "round {round}, file exists: {exists}: {errors:#?}");
+    }
+    assert_eq!(run(d.path(), &["list", &p]).lines().count(), 160);
+}

@@ -70,7 +70,10 @@ try {
     $missing = Join-Path $tmp 'missing'
     New-Item -ItemType Directory -Force $missing | Out-Null
     Assert ((Install $missing @{ CHECK_VERSION = 'v0.0.0' }) -ne 0) 'a missing release succeeded'
-    Assert (-not (Get-ChildItem -Force $missing)) 'a failed install left files'
+    # PowerShell writes its own caches here, so look only for what we install.
+    foreach ($made in '.agents', 'local\Programs\check') {
+        Assert (-not (Test-Path (Join-Path $missing $made))) "a failed install created $made"
+    }
 } finally {
     $key.SetValue('Path', $originalPath, 'ExpandString')
     $key.Close()
