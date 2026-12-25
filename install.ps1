@@ -22,7 +22,7 @@
     $version = $env:CHECK_VERSION
     if (-not $version) {
         # Follow the redirect to the tag. The GitHub API has a low anonymous rate limit.
-        $response = (Invoke-WebRequest -UseBasicParsing "https://github.com/$repo/releases/latest").BaseResponse
+        $response = (Invoke-WebRequest -UseBasicParsing -Method Head "https://github.com/$repo/releases/latest").BaseResponse
         $final = if ($response.ResponseUri) { $response.ResponseUri } else { $response.RequestMessage.RequestUri }
         if ("$final" -notmatch '/tag/([^/]+)$') { throw 'Cannot find the latest release.' }
         $version = $Matches[1]

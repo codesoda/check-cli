@@ -35,7 +35,7 @@ target() {
 }
 
 latest() {
-    url=$(curl -fsSL -o /dev/null -w '%{url_effective}' "$REPO/releases/latest") || die "cannot find the latest release"
+    url=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "$REPO/releases/latest") || die "cannot find the latest release"
     case $url in
         */tag/*) say "${url##*/}" ;;
         *) die "cannot find the latest release" ;;
