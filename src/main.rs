@@ -1301,6 +1301,15 @@ async fn serve(path: PathBuf, port: u16, open: Option<Option<String>>) -> Result
 
 // ---------------------------------------------------------------- Update
 
+/// The installers write exactly this file, so only it can be updated.
+fn installed_name(name: &std::ffi::OsStr) -> bool {
+    if cfg!(windows) {
+        name.eq_ignore_ascii_case("check.exe")
+    } else {
+        name == "check"
+    }
+}
+
 /// Run the install script that ships with this version, aimed at the folder
 /// that holds the running binary.
 fn update(force: bool) -> Result<()> {
@@ -1308,7 +1317,7 @@ fn update(force: bool) -> Result<()> {
     // Replace the real file, not a link that points to it.
     #[cfg(unix)]
     let exe = fs::canonicalize(exe).context("cannot resolve the running binary")?;
-    if exe.file_stem().is_none_or(|name| name != "check") {
+    if !exe.file_name().is_some_and(installed_name) {
         bail!("cannot update a renamed binary: {}", exe.display())
     }
     let dir = exe.parent().context("the binary has no folder")?;
@@ -1863,7 +1872,17 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let path = d.path().join(".check.json");
         transaction(&path, |s| s.init("a", "agent")).unwrap();
-        let reader = File::open(&path).unwrap();
+        // A normal open allows replacing. Share only read and write, as some
+        // scanners and editors do, to block it.
+        use std::os::windows::fs::OpenOptionsExt;
+        let reader = OpenOptions::new()
+            .read(true)
+            .share_mode(0x1 | 0x2)
+            .open(&path)
+            .unwrap();
+        let other = d.path().join("other");
+        fs::write(&other, "x").unwrap();
+        assert!(fs::rename(&other, &path).is_err(), "the reader must block");
         let closer = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(200));
             drop(reader);
@@ -1871,6 +1890,15 @@ mod tests {
         transaction(&path, |s| s.init("b", "agent")).unwrap();
         closer.join().unwrap();
         assert_eq!(read(&path).unwrap().lists.len(), 2);
+    }
+
+    #[test]
+    fn only_the_installed_name_can_be_updated() {
+        let ok = |n: &str| installed_name(std::ffi::OsStr::new(n));
+        assert!(ok(if cfg!(windows) { "Check.EXE" } else { "check" }));
+        for name in ["check.old", "check-dev", "checker"] {
+            assert!(!ok(name), "{name}");
+        }
     }
 
     #[test]
