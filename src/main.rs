@@ -200,6 +200,13 @@ enum Command {
         #[arg(long, default_value_t = DEFAULT_PORT)]
         port: u16,
     },
+    /// Install the latest release over this binary and refresh the skill
+    #[command(visible_alias = "upgrade")]
+    Update {
+        /// Reinstall even if this version is the latest
+        #[arg(long)]
+        force: bool,
+    },
     /// Run the browser panel server without opening a browser
     Serve {
         /// 0 picks any free port
@@ -749,6 +756,26 @@ fn read(path: &Path) -> Result<Store> {
     Ok(read_bytes(path)?.0)
 }
 
+/// Rename `tmp` over `path`. Windows refuses while any process has `path` open,
+/// even for a moment and without our lock, so try again for a while.
+fn replace(mut tmp: tempfile::NamedTempFile, path: &Path) -> io::Result<()> {
+    let start = Instant::now();
+    loop {
+        match tmp.persist(path) {
+            Ok(_) => return Ok(()),
+            Err(e)
+                if cfg!(windows)
+                    && e.error.kind() == io::ErrorKind::PermissionDenied
+                    && start.elapsed() < LOCK_WAIT =>
+            {
+                tmp = e.file;
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(e) => return Err(e.error),
+        }
+    }
+}
+
 /// Run `f` under the exclusive lock and atomically replace the file if it
 /// recorded an event.
 fn transaction<T>(path: &Path, f: impl FnOnce(&mut Store) -> Result<T>) -> Result<T> {
@@ -782,9 +809,7 @@ fn transaction<T>(path: &Path, f: impl FnOnce(&mut Store) -> Result<T>) -> Resul
         tmp.as_file().set_permissions(meta.permissions())?;
     }
     tmp.as_file().sync_all()?;
-    tmp.persist(path)
-        .map_err(|e| e.error)
-        .with_context(|| format!("cannot replace {}", path.display()))?;
+    replace(tmp, path).with_context(|| format!("cannot replace {}", path.display()))?;
     #[cfg(unix)]
     File::open(dir)?.sync_all()?;
     Ok(result)
@@ -1274,6 +1299,76 @@ async fn serve(path: PathBuf, port: u16, open: Option<Option<String>>) -> Result
     Ok(())
 }
 
+// ---------------------------------------------------------------- Update
+
+/// The installers write exactly this file, so only it can be updated.
+fn installed_name(name: &std::ffi::OsStr) -> bool {
+    if cfg!(windows) {
+        name.eq_ignore_ascii_case("check.exe")
+    } else {
+        name == "check"
+    }
+}
+
+/// Run the install script that ships with this version, aimed at the folder
+/// that holds the running binary.
+fn update(force: bool) -> Result<()> {
+    let exe = std::env::current_exe().context("cannot find the running binary")?;
+    // Replace the real file, not a link that points to it.
+    #[cfg(unix)]
+    let exe = fs::canonicalize(exe).context("cannot resolve the running binary")?;
+    if !exe.file_name().is_some_and(installed_name) {
+        bail!("cannot update a renamed binary: {}", exe.display())
+    }
+    let dir = exe.parent().context("the binary has no folder")?;
+
+    #[cfg(windows)]
+    let (shell, args, script) = (
+        "powershell",
+        &[
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            "[Console]::In.ReadToEnd() | Invoke-Expression",
+        ][..],
+        include_str!("../install.ps1"),
+    );
+    #[cfg(not(windows))]
+    let (shell, args, script): (&str, &[&str], &str) = ("sh", &[], include_str!("../install.sh"));
+
+    let mut command = std::process::Command::new(shell);
+    command
+        .args(args)
+        .stdin(std::process::Stdio::piped())
+        .env("CHECK_INSTALL_DIR", dir)
+        .env("CHECK_AGENT_NOTE", "no")
+        .env("CHECK_NO_PATH", "1")
+        .env_remove("CHECK_VERSION")
+        .env_remove("CHECK_CURRENT_VERSION");
+    if !force {
+        command.env(
+            "CHECK_CURRENT_VERSION",
+            concat!("v", env!("CARGO_PKG_VERSION")),
+        );
+    }
+    // PowerShell 7 module paths break Windows PowerShell when inherited.
+    #[cfg(windows)]
+    command.env_remove("PSModulePath");
+    let mut child = command
+        .spawn()
+        .with_context(|| format!("cannot run {shell}"))?;
+    child
+        .stdin
+        .take()
+        .context("no input pipe")?
+        .write_all(script.as_bytes())?;
+    if !child.wait()?.success() {
+        bail!("update failed")
+    }
+    Ok(())
+}
+
 // ---------------------------------------------------------------- Main
 
 async fn run(cli: Cli) -> Result<()> {
@@ -1418,6 +1513,7 @@ async fn run(cli: Cli) -> Result<()> {
             serve(path.clone(), port, Some(prefix)).await?
         }
         Command::Serve { port } => serve(path.clone(), port, None).await?,
+        Command::Update { force } => update(force)?,
         Command::Edit { id, title } => change(id, Change::Edit(title))?,
         Command::Done { id, resolution } => change(id, Change::Done(resolution))?,
         Command::Reopen { id } => change(id, Change::Reopen)?,
@@ -1768,6 +1864,41 @@ mod tests {
         use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
         let id = |b: &[u8]| workspace_id(Path::new(OsStr::from_bytes(b)));
         assert_ne!(id(b"/w/\xff/.check.json"), id(b"/w/\xfe/.check.json"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn replacing_waits_for_a_reader_to_close() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join(".check.json");
+        transaction(&path, |s| s.init("a", "agent")).unwrap();
+        // A normal open allows replacing. Share only read and write, as some
+        // scanners and editors do, to block it.
+        use std::os::windows::fs::OpenOptionsExt;
+        let reader = OpenOptions::new()
+            .read(true)
+            .share_mode(0x1 | 0x2)
+            .open(&path)
+            .unwrap();
+        let other = d.path().join("other");
+        fs::write(&other, "x").unwrap();
+        assert!(fs::rename(&other, &path).is_err(), "the reader must block");
+        let closer = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            drop(reader);
+        });
+        transaction(&path, |s| s.init("b", "agent")).unwrap();
+        closer.join().unwrap();
+        assert_eq!(read(&path).unwrap().lists.len(), 2);
+    }
+
+    #[test]
+    fn only_the_installed_name_can_be_updated() {
+        let ok = |n: &str| installed_name(std::ffi::OsStr::new(n));
+        assert!(ok(if cfg!(windows) { "Check.EXE" } else { "check" }));
+        for name in ["check.old", "check-dev", "checker"] {
+            assert!(!ok(name), "{name}");
+        }
     }
 
     #[test]
