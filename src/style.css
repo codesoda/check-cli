@@ -15,7 +15,7 @@ button { cursor: pointer; min-height: 32px; }
 button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 button:disabled { opacity: .5; cursor: default; }
 :focus-visible { outline: 2px solid #4c8dff; outline-offset: 2px; }
-textarea { display: block; width: 100%; min-height: 58px; resize: vertical; margin: 8px 0; }
+textarea { display: block; width: 100%; min-height: 42px; resize: vertical; margin: 8px 0; }
 form input { display: block; width: 100%; margin: 6px 0; }
 .card { border: 1px solid var(--line); border-radius: 9px; margin: 6px 0; }
 .card.waiting { border-left: 4px solid var(--accent); }
@@ -31,6 +31,8 @@ form input { display: block; width: 100%; margin: 6px 0; }
 .actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .options { margin-top: 4px; }
 .options button { border-color: var(--accent); }
+.options button[aria-pressed=true] { background: var(--accent); color: #fff; font-weight: 600; }
+.complete { margin-left: auto; }
 .notice { font-size: 13px; color: var(--warn); margin: 6px 0; }
 #error { color: var(--bad); border: 1px solid var(--bad); border-radius: 6px; padding: 6px 9px; }
 #adder, #log { margin: 8px 0; }
@@ -38,4 +40,5 @@ form input { display: block; width: 100%; margin: 6px 0; }
 #events { padding-left: 0; list-style: none; font-size: 13px; }
 #events li { border-top: 1px solid var(--line); padding: 4px 0; white-space: pre-wrap; }
 .listing { display: block; border: 1px solid var(--line); border-radius: 9px; padding: 10px 12px; margin: 8px 0; text-decoration: none; }
+.listing .meta { margin-left: 0; }
 .empty { opacity: .8; padding: 18px 0; }

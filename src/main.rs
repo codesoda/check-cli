@@ -17,11 +17,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs::{self, File, OpenOptions},
+    fs::{self, File, OpenOptions, TryLockError},
     io::{self, Read, Write},
     net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream},
     path::{Path, PathBuf},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::net::TcpListener;
 
@@ -34,7 +34,10 @@ const MAX_TEXT: usize = 20_000;
 const MAX_OPTIONS: usize = 20;
 const MAX_DEPENDENCIES: usize = 100;
 const MAX_BODY: usize = 128 * 1024;
+/// Sent by the page so that it can never write into a different workspace.
+const WORKSPACE_HEADER: &str = "x-check-workspace";
 const POLL: Duration = Duration::from_millis(250);
+const LOCK_WAIT: Duration = Duration::from_secs(10);
 
 // ---------------------------------------------------------------- CLI
 
@@ -711,11 +714,33 @@ fn load(path: &Path) -> Result<(Store, Vec<u8>)> {
     }
 }
 
+/// Take the advisory lock, giving up rather than hanging on a stuck process.
+fn acquire(lock: &File, exclusive: bool, wait: Duration) -> Result<()> {
+    let start = Instant::now();
+    loop {
+        let attempt = if exclusive {
+            lock.try_lock()
+        } else {
+            lock.try_lock_shared()
+        };
+        match attempt {
+            Ok(()) => return Ok(()),
+            Err(TryLockError::WouldBlock) if start.elapsed() < wait => {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(TryLockError::WouldBlock) => {
+                bail!("timed out waiting for another process to release the lock")
+            }
+            Err(TryLockError::Error(e)) => return Err(e).context("cannot lock check file"),
+        }
+    }
+}
+
 /// Read under a shared lock. Never creates files.
 fn read_bytes(path: &Path) -> Result<(Store, Vec<u8>)> {
     let lock = File::open(lock_path(path)?).ok();
     if let Some(lock) = &lock {
-        lock.lock_shared().context("cannot lock check file")?;
+        acquire(lock, false, LOCK_WAIT)?;
     }
     load(path)
 }
@@ -739,7 +764,7 @@ fn transaction<T>(path: &Path, f: impl FnOnce(&mut Store) -> Result<T>) -> Resul
         .truncate(false)
         .open(&lock_path)
         .with_context(|| format!("cannot open lock file {}", lock_path.display()))?;
-    lock.lock().context("cannot lock check file")?;
+    acquire(&lock, true, LOCK_WAIT)?;
     let mut store = load(path)?.0;
     let before = store.seq;
     let result = f(&mut store)?;
@@ -915,7 +940,11 @@ async fn watch(
             _ = &mut stop => return Ok(()),
             _ = tokio::time::sleep(POLL) => {}
         }
-        store = read(&path)?;
+        let next = path.clone();
+        store = tokio::select! {
+            _ = &mut stop => return Ok(()),
+            store = tokio::task::spawn_blocking(move || read(&next)) => store??,
+        };
     }
 }
 
@@ -958,7 +987,7 @@ enum WebAction {
 
 /// Identifies the workspace a server belongs to, so `open` can reuse it.
 fn workspace_id(path: &Path) -> String {
-    blake3::hash(path.to_string_lossy().as_bytes())
+    blake3::hash(path.as_os_str().as_encoded_bytes())
         .to_hex()
         .to_string()
 }
@@ -1023,14 +1052,18 @@ async fn snapshot(State(web): State<Web>, headers: HeaderMap) -> Response {
     let path = web.path.clone();
     match tokio::task::spawn_blocking(move || read_bytes(&path)).await {
         Ok(Ok((store, bytes))) => {
-            let tag = format!("\"{}\"", blake3::hash(&bytes).to_hex());
+            let mut hasher = blake3::Hasher::new();
+            hasher.update(web.workspace.as_bytes()).update(&bytes);
+            let tag = format!("\"{}\"", hasher.finalize().to_hex());
             if headers
                 .get(header::IF_NONE_MATCH)
                 .is_some_and(|v| v.as_bytes() == tag.as_bytes())
             {
                 return (StatusCode::NOT_MODIFIED, [(header::ETAG, tag)]).into_response();
             }
-            ([(header::ETAG, tag)], Json(store)).into_response()
+            let mut body = json!(store);
+            body["workspace"] = json!(web.workspace);
+            ([(header::ETAG, tag)], Json(body)).into_response()
         }
         Ok(Err(e)) => failure(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")),
         Err(e) => failure(StatusCode::INTERNAL_SERVER_ERROR, e),
@@ -1064,7 +1097,20 @@ fn apply(store: &mut Store, action: WebAction) -> Result<Item> {
     }
 }
 
-async fn web_action(State(web): State<Web>, Json(action): Json<WebAction>) -> Response {
+async fn web_action(
+    State(web): State<Web>,
+    headers: HeaderMap,
+    Json(action): Json<WebAction>,
+) -> Response {
+    if headers
+        .get(WORKSPACE_HEADER)
+        .is_some_and(|v| v.as_bytes() != web.workspace.as_bytes())
+    {
+        return failure(
+            StatusCode::CONFLICT,
+            "this server now serves another workspace; reload the page",
+        );
+    }
     let path = web.path.clone();
     let result =
         tokio::task::spawn_blocking(move || transaction(&path, |s| apply(s, action))).await;
@@ -1110,6 +1156,16 @@ fn router(web: Web) -> Router {
 /// Bind loopback only. `[::1]` is taken too, so that no other process can
 /// answer for `localhost` on the same port.
 async fn bind(port: u16) -> io::Result<(Vec<TcpListener>, u16)> {
+    // A free IPv4 port may be taken on IPv6, so "any port" gets a few tries.
+    for _ in 0..if port == 0 { 8 } else { 0 } {
+        if let Ok(bound) = bind_once(0).await {
+            return Ok(bound);
+        }
+    }
+    bind_once(port).await
+}
+
+async fn bind_once(port: u16) -> io::Result<(Vec<TcpListener>, u16)> {
     let v4 = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
     let port = v4.local_addr()?.port();
     let mut listeners = vec![v4];
@@ -1164,8 +1220,8 @@ async fn serve(path: PathBuf, port: u16, open: Option<Option<String>>) -> Result
         }
     }
     let mut bound = None;
-    for candidate in ports {
-        match bind(candidate).await {
+    for candidate in &ports {
+        match bind(*candidate).await {
             Ok(b) => {
                 bound = Some(b);
                 break;
@@ -1174,10 +1230,10 @@ async fn serve(path: PathBuf, port: u16, open: Option<Option<String>>) -> Result
             Err(e) => return Err(e).with_context(|| format!("cannot listen on port {candidate}")),
         }
     }
-    let (listeners, port) = match bound {
-        Some(b) => b,
-        None => bind(0).await.context("cannot listen on any port")?,
-    };
+    // A server outside the searched range could never be found again.
+    let (listeners, port) = bound.with_context(|| {
+        format!("cannot listen: ports from {port} are all busy; choose another with --port")
+    })?;
     // Install signal handlers before announcing readiness.
     let (stop, stopped) = tokio::sync::watch::channel(false);
     tokio::spawn(async move {
@@ -1381,9 +1437,19 @@ async fn run(cli: Cli) -> Result<()> {
     Ok(())
 }
 
-#[tokio::main]
-async fn main() -> std::process::ExitCode {
-    match run(Cli::parse()).await {
+fn main() -> std::process::ExitCode {
+    let cli = Cli::parse();
+    let result = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .context("cannot start the async runtime")
+        .and_then(|runtime| {
+            let result = runtime.block_on(run(cli));
+            // Do not wait for a request that is still waiting on the lock.
+            runtime.shutdown_timeout(Duration::from_millis(500));
+            result
+        });
+    match result {
         Ok(()) => std::process::ExitCode::SUCCESS,
         // A reader that went away (`check list | head`) is not a failure.
         Err(e)
@@ -1681,6 +1747,27 @@ mod tests {
             .lists
             .is_empty());
         assert!(!d.path().join("missing.lock").exists());
+    }
+
+    #[test]
+    fn a_held_lock_times_out() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("lock");
+        let holder = File::create(&path).unwrap();
+        holder.lock().unwrap();
+        let waiter = File::open(&path).unwrap();
+        for exclusive in [true, false] {
+            let error = acquire(&waiter, exclusive, Duration::from_millis(50)).unwrap_err();
+            assert!(error.to_string().contains("timed out"));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn workspace_identity_is_lossless() {
+        use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+        let id = |b: &[u8]| workspace_id(Path::new(OsStr::from_bytes(b)));
+        assert_ne!(id(b"/w/\xff/.check.json"), id(b"/w/\xfe/.check.json"));
     }
 
     #[test]

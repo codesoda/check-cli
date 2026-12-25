@@ -126,3 +126,46 @@ test("controls are labelled and text meets contrast in both themes", async ({ ws
     await expect(control).toHaveAccessibleName(/\S/);
   }
 });
+
+test("drafts never follow a port to another workspace", async ({ ws, makeWorkspace, page }) => {
+  const other = await makeWorkspace();
+  const p = ws.run("init", "Review");
+  const id = ws.add(p, "Question in A", "--type", "question");
+  other.run("init", "Review");
+  other.add(p, "Question in B", "--type", "question");
+  await page.goto(`${ws.url}/${p}`);
+  await card(page, id).getByRole("textbox").fill("private draft for A");
+  await ws.server.stop();
+  await other.serve(ws.port);
+  await expect(card(page, id)).toContainText("Question in B");
+  await expect(card(page, id).getByRole("textbox")).toHaveValue("");
+});
+
+test("a remote answer does not close the card being typed in", async ({ ws, page }) => {
+  const p = ws.run("init", "Typing");
+  const id = ws.add(p, "Still typing?", "--type", "question");
+  await page.goto(`${ws.url}/${p}`);
+  const box = card(page, id).getByRole("textbox");
+  await box.fill("half a thought");
+  ws.run("respond", id, "from another tab");
+  await expect(card(page, id)).toContainText("Response: from another tab");
+  await expect(box).toBeVisible();
+  await expect(box).toBeFocused();
+});
+
+test("text typed while Add is pending is kept", async ({ ws, page }) => {
+  const p = ws.run("init", "Slow");
+  let release;
+  const gate = new Promise((r) => (release = r));
+  await page.route("**/api/action", async (route) => { await gate; await route.continue(); });
+  await page.goto(`${ws.url}/${p}`);
+  await page.getByText("Add item", { exact: true }).click();
+  const title = page.getByRole("textbox", { name: "Title" });
+  await title.fill("first");
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await title.fill("second, not yet sent");
+  release();
+  await expect.poll(() => ws.seq()).toBe(2);
+  await expect(page.locator(".card")).toHaveCount(1);
+  await expect(title).toHaveValue("second, not yet sent");
+});

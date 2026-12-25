@@ -249,3 +249,66 @@ fn shuts_down_on_signals_even_with_an_open_connection() {
         assert!(std::net::TcpStream::connect(("127.0.0.1", s.port)).is_err());
     }
 }
+
+#[test]
+fn a_page_from_another_workspace_cannot_write() {
+    let s = server();
+    let before = file(&s);
+    let state = http(s.port, "GET", "/api/state", &[], "");
+    let workspace = json(&state.body)["workspace"].as_str().unwrap().to_owned();
+    let origin = format!("http://localhost:{}", s.port);
+    let body = format!(
+        r#"{{"action":"add","prefix":"{}","title":"x","type":"item"}}"#,
+        s.prefix
+    );
+    let send = |id: &str| {
+        let headers = [
+            ("Content-Type", "application/json"),
+            ("Origin", origin.as_str()),
+            ("X-Check-Workspace", id),
+        ];
+        http(s.port, "POST", "/api/action", &headers, &body).status
+    };
+    assert_eq!(send("someone-else"), 409);
+    assert_eq!(before, file(&s));
+    assert_eq!(send(&workspace), 200);
+}
+
+#[test]
+fn open_fails_clearly_when_its_ports_are_busy() {
+    // Find 16 consecutive ports that this test can hold.
+    let (start, _held) = (20000..60000)
+        .step_by(16)
+        .find_map(|start| {
+            let held: Vec<_> = (start..start + 16)
+                .map(|p| std::net::TcpListener::bind(("127.0.0.1", p)))
+                .collect::<Result<_, _>>()
+                .ok()?;
+            Some((start, held))
+        })
+        .expect("no free port range");
+    let d = tempfile::tempdir().unwrap();
+    run(d.path(), &["init", "Busy"]);
+    let mut p = Process::start(d.path(), &["open", "--port", &start.to_string()]);
+    assert!(!p.exit().success());
+    assert!(p.stderr.recv_timeout(WAIT).unwrap().contains("all busy"));
+}
+
+#[cfg(unix)]
+#[test]
+fn shutdown_does_not_wait_for_a_held_lock() {
+    let mut s = server();
+    let lock = std::fs::File::open(s.dir.path().join(".check.lock")).unwrap();
+    lock.lock().unwrap();
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", s.port)).unwrap();
+    let request = format!(
+        "GET /api/state HTTP/1.1\r\nHost: localhost:{}\r\n\r\n",
+        s.port
+    );
+    std::io::Write::write_all(&mut stream, request.as_bytes()).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let start = std::time::Instant::now();
+    s.process.signal("-TERM");
+    assert!(s.process.exit().success());
+    assert!(start.elapsed() < std::time::Duration::from_secs(5));
+}

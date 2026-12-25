@@ -39,7 +39,8 @@ test("capture", async ({ ws, page }) => {
 
   await page.getByLabel("Tree").check();
   await card(page, load).locator("summary").click();
-  await shot("hierarchy");
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await shot("hierarchy", 480, 900);
   await page.getByLabel("Tree").uncheck();
 
   await page.getByLabel("Filter by type").selectOption("followup");
@@ -52,6 +53,6 @@ test("capture", async ({ ws, page }) => {
   await page.getByLabel("Show resolved").check();
   await card(page, db).locator("summary").click();
   await card(page, sub).locator("summary").click();
-  await card(page, sub).scrollIntoViewIfNeeded();
-  await shot("resolved");
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await shot("resolved", 480, 1150);
 });

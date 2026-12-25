@@ -20,7 +20,9 @@ function el(tag, props = {}, ...children) {
   return node;
 }
 
-const storageKey = (id) => `check-draft:${id}`;
+// Workspaces can share item IDs and, over time, a port.
+let workspace = "";
+const storageKey = (id) => `check-draft:${workspace}:${id}`;
 function saveDraft(id, value) {
   try {
     if (value) sessionStorage.setItem(storageKey(id), value);
@@ -42,7 +44,7 @@ async function send(body) {
   try {
     const response = await fetch("/api/action", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", "X-Check-Workspace": workspace },
       body: JSON.stringify(body),
     });
     const text = await response.text();
@@ -99,7 +101,10 @@ function createCard(id) {
   const details = el("details", {}, summary, el("div", { className: "body" }, info, notice, options, input, actions));
   const root = el("article", { id, className: "card" }, details);
   const card = { root, details, summary, info, notice, options, input, actions, signature: "" };
-  input.oninput = () => saveDraft(id, input.value);
+  input.oninput = () => {
+    saveDraft(id, input.value);
+    actions.querySelector(".respond")?.classList.toggle("primary", !!input.value.trim());
+  };
   summary.onclick = () => expanded.set(id, !details.open);
   return card;
 }
@@ -128,13 +133,16 @@ function updateCard(card, item, archived) {
   const relationStates = [item.parent, ...item.depends_on, ...children].filter(Boolean).map((r) => [findItem(r)?.title, findItem(r)?.status]);
   const signature = JSON.stringify([item, archived, blocked, waiting, children, relationStates]);
   const open = expanded.has(id) ? expanded.get(id) : waiting || location.hash === `#${id}`;
-  if (card.details.open !== open) card.details.open = open;
+  // Never close a card that the user is writing in.
+  const writing = card.details.open && (document.activeElement === card.input || !!card.input.value.trim());
+  if (card.details.open !== open && !writing) card.details.open = open;
   if (card.signature === signature) return;
   card.signature = signature;
   card.root.className = `card${item.status === "done" ? " done" : ""}${waiting ? " waiting" : ""}`;
 
   const meta = [id, item.type, item.assignee ? `@${item.assignee}` : "unassigned"];
-  if (item.response !== null && item.status === "open") meta.push("answered");
+  if (item.status === "done") meta.push("✓ done");
+  else if (item.response !== null) meta.push("answered");
   if (item.comments.length) meta.push(`${item.comments.length} comment${item.comments.length > 1 ? "s" : ""}`);
   card.summary.replaceChildren(
     el("span", { className: "title", textContent: item.title }),
@@ -175,10 +183,18 @@ function updateCard(card, item, archived) {
   card.notice.textContent = kept ? "This item was completed. Your unsent text is kept; you can post it as a comment." : "";
   const actions = [];
   if (!archived) {
-    if (!done) actions.push(button("Respond", withDraft("respond"), true));
+    if (!done) {
+      const respond = button("Respond", withDraft("respond"), !!draft().trim());
+      respond.classList.add("respond");
+      actions.push(respond);
+    }
     actions.push(button("Comment", withDraft("comment")));
     if (done) actions.push(button("Reopen", () => act(card, { action: "reopen", id }, false)));
-    else actions.push(button("Complete", () => act(card, { action: "done", id, text: draft().trim() ? draft() : item.response }, true)));
+    else {
+      const complete = button("Complete", () => act(card, { action: "done", id, text: draft().trim() ? draft() : item.response }, true));
+      complete.classList.add("complete");
+      actions.push(complete);
+    }
   }
   card.actions.replaceChildren(...actions);
 }
@@ -351,6 +367,11 @@ async function refresh() {
           throw new Error(body.error || "Cannot read the workspace");
         }
         state = await response.json();
+        if (workspace && state.workspace !== workspace) {
+          location.reload();
+          return;
+        }
+        workspace = state.workspace;
         etag = response.headers.get("etag");
         render();
         if (!refresh.jumped && location.hash) {
@@ -388,6 +409,7 @@ $("add").onsubmit = async (event) => {
   if (submit.disabled) return;
   submit.disabled = true;
   const data = new FormData(form);
+  const { title, detail } = form.elements;
   const saved = await send({
     action: "add",
     prefix,
@@ -397,8 +419,10 @@ $("add").onsubmit = async (event) => {
     detail: data.get("detail").trim() ? data.get("detail") : null,
   });
   if (saved) {
-    form.elements.title.value = form.elements.detail.value = "";
-    form.elements.title.focus();
+    // Keep anything typed while the request was on its way.
+    if (title.value === data.get("title")) title.value = "";
+    if (detail.value === data.get("detail").replace(/\r\n/g, "\n")) detail.value = "";
+    title.focus();
   }
   submit.disabled = false;
 };
