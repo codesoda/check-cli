@@ -15,9 +15,35 @@ Check is not an issue tracker. It holds the working state of the session you are
 
 ## Install
 
-Download a binary from [Releases](https://github.com/codesoda/check-cli/releases), unpack it and put `check` on your `PATH`.
+macOS and Linux:
 
-Or build from source with Rust 1.89 or later:
+```sh
+curl -fsSL https://raw.githubusercontent.com/codesoda/check-cli/main/install.sh | sh
+```
+
+Windows (PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/codesoda/check-cli/main/install.ps1 | iex
+```
+
+The script downloads the latest release, verifies its checksum and installs:
+
+- `check` to `~/.local/bin`, or `%LOCALAPPDATA%\Programs\check\bin` on Windows, where it also adds that folder to your user `PATH`.
+- The skill to `~/.agents/skills/check`, and also under `~/.claude` and `~/.codex` if those folders exist.
+
+It then asks before it adds a short note about Check to each of `~/AGENTS.md`, `~/CLAUDE.md`, `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md` that exists. The default is no. Without a terminal it adds nothing. Run it again to upgrade.
+
+| Variable | Effect |
+|---|---|
+| `CHECK_VERSION` | Release tag to install, for example `v0.1.0` |
+| `CHECK_INSTALL_DIR` | Folder for the binary |
+| `CHECK_AGENT_NOTE` | `yes` or `no` answers the question in advance |
+| `CHECK_NO_PATH` | `1` leaves your `PATH` unchanged (Windows) |
+
+Set variables on the shell, not on `curl`: `curl ... | CHECK_AGENT_NOTE=no sh`.
+
+The Linux binaries need glibc 2.35 or later. You can also download an archive from [Releases](https://github.com/codesoda/check-cli/releases), or build from source with Rust 1.89 or later:
 
 ```sh
 cargo install --git https://github.com/codesoda/check-cli --locked
@@ -138,10 +164,10 @@ check done 4be1c2-0006 "https://github.com/you/project/issues/12"
 
 ## Agent skill
 
-Copy [`skills/check/SKILL.md`](skills/check/SKILL.md) to your agent's skill directory, for example:
+The install script installs the skill for you. To do it by hand, copy [`skills/check/SKILL.md`](skills/check/SKILL.md) to your agent's skill directory, for example:
 
 ```sh
-mkdir -p ~/.claude/skills/check && cp skills/check/SKILL.md ~/.claude/skills/check/
+mkdir -p ~/.agents/skills/check && cp skills/check/SKILL.md ~/.agents/skills/check/
 ```
 
 ## Watching for answers
