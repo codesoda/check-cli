@@ -40,6 +40,29 @@ jobs:
       - run: cargo build --release --locked
       - run: cargo install --path . --locked
 
+  # The scripts install the latest published release, not this commit's build.
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-22.04, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - if: matrix.os == 'ubuntu-latest'
+        run: shellcheck install.sh tests/install/test.sh
+      - if: runner.os != 'Windows'
+        run: sh tests/install/test.sh
+      - name: PowerShell 7
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./tests/install/test.ps1
+      - name: Windows PowerShell 5.1
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: ./tests/install/test.ps1
+
   browser:
     strategy:
       fail-fast: false

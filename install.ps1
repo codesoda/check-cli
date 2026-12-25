@@ -88,7 +88,8 @@
         }
         $yes = $env:CHECK_AGENT_NOTE -eq 'yes'
         if (-not $env:CHECK_AGENT_NOTE -and [Environment]::UserInteractive -and -not [Console]::IsInputRedirected) {
-            $yes = (Read-Host "Add a short note about Check to $file? [y/N]") -match '^(y|yes)$'
+            # `powershell -NonInteractive` cannot ask. Treat that as no.
+            try { $yes = (Read-Host "Add a short note about Check to $file? [y/N]") -match '^(y|yes)$' } catch { $yes = $false }
         }
         if ($yes) {
             # Keep the file's encoding: Windows PowerShell often writes UTF-16.

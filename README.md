@@ -234,6 +234,8 @@ npm run screenshots                  # refresh docs/screenshots
 
 Set `CHECK_BIN` to test another binary.
 
+CI also runs the install scripts against the latest release: `sh tests/install/test.sh` on Linux and macOS, and `tests/install/test.ps1` on Windows. The PowerShell test changes your user `PATH`, so it runs only in CI.
+
 ## License
 
 [MIT](LICENSE)
