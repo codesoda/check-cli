@@ -48,4 +48,15 @@ mkdir -p "$HOME"
 if CHECK_VERSION=v0.0.0 sh <install.sh; then fail "a missing release succeeded"; fi
 [ -z "$(ls -A "$HOME")" ] || fail "a failed install left files"
 
+# `check update` uses the installer built into the binary. It needs a local build.
+if [ -n "${CHECK_BUILD:-}" ]; then
+    export HOME="$tmp/update"
+    mkdir -p "$HOME/bin"
+    cp "$CHECK_BUILD" "$HOME/bin/check"
+    "$HOME/bin/check" update --force
+    cmp -s "$CHECK_BUILD" "$HOME/bin/check" && fail "update did not replace the binary"
+    "$HOME/bin/check" --version
+    [ -s "$HOME/.agents/skills/check/SKILL.md" ] || fail "update installed no skill"
+fi
+
 echo "install.sh: all checks passed"

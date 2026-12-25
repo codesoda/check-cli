@@ -102,6 +102,10 @@ main() {
 
     platform=$(target)
     version=${CHECK_VERSION:-$(latest)}
+    if [ "$version" = "${CHECK_CURRENT_VERSION:-}" ]; then
+        say "Check $version is already the latest release. Use --force to reinstall."
+        return 0
+    fi
     name=check-$version-$platform
     tmp=$(mktemp -d)
     trap 'rm -rf "$tmp"' EXIT

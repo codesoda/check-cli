@@ -32,7 +32,9 @@ The script downloads the latest release, verifies its checksum and installs:
 - `check` to `~/.local/bin`, or `%LOCALAPPDATA%\Programs\check\bin` on Windows, where it also adds that folder to your user `PATH`.
 - The skill to `~/.agents/skills/check`, and also under `~/.claude` and `~/.codex` if those folders exist.
 
-It then asks before it adds a short note about Check to each of `~/AGENTS.md`, `~/CLAUDE.md`, `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md` that exists. The default is no. Without a terminal it adds nothing. Run it again to upgrade.
+It then asks before it adds a short note about Check to each of `~/AGENTS.md`, `~/CLAUDE.md`, `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md` that exists. The default is no. Without a terminal it adds nothing.
+
+To upgrade later, run `check update`. It replaces the `check` binary you ran, wherever it is, and refreshes the skill. It does not ask about agent notes. A running server or watcher keeps the old version until you restart it.
 
 | Variable | Effect |
 |---|---|
@@ -113,6 +115,7 @@ check done 4be1c2-0001 "Use Postgres"
 | `check watch [prefix-or-id]` | Follows new events as JSON lines (`--since N`) |
 | `check open [prefix]` | Starts or reuses this workspace's server and opens the browser |
 | `check serve` | Starts the server without opening a browser |
+| `check update` | Installs the latest release over this binary and refreshes the skill (also `upgrade`, `--force`) |
 
 Global flags:
 

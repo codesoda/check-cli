@@ -66,6 +66,21 @@ try {
     Assert ($bytes[0] -eq 0xFF -and $bytes[1] -eq 0xFE -and $bytes[-1] -eq 0) 'UTF-16 was not kept'
     Assert (-not ([IO.File]::ReadAllBytes($utf8) -contains 0)) 'UTF-8 was not kept'
 
+    # `check update` replaces the binary that is running it.
+    if ($env:CHECK_BUILD) {
+        $update = Join-Path $tmp 'update'
+        $updateBin = Join-Path $update 'bin'
+        New-Item -ItemType Directory -Force $updateBin | Out-Null
+        $copy = Join-Path $updateBin 'check.exe'
+        Copy-Item (Join-Path $repo $env:CHECK_BUILD) $copy
+        $before = (Get-FileHash $copy).Hash
+        $env:USERPROFILE = $update
+        & $copy update --force
+        Assert ($LASTEXITCODE -eq 0) 'update failed'
+        Assert ((Get-FileHash $copy).Hash -ne $before) 'update did not replace the binary'
+        Assert (Test-Path (Join-Path $update '.agents\skills\check\SKILL.md')) 'update installed no skill'
+    }
+
     # A missing release fails and installs nothing.
     $missing = Join-Path $tmp 'missing'
     New-Item -ItemType Directory -Force $missing | Out-Null

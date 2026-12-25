@@ -27,6 +27,10 @@
         if ("$final" -notmatch '/tag/([^/]+)$') { throw 'Cannot find the latest release.' }
         $version = $Matches[1]
     }
+    if ($version -eq $env:CHECK_CURRENT_VERSION) {
+        Write-Host "Check $version is already the latest release. Use --force to reinstall."
+        return
+    }
     # ARM64 Windows runs the x86_64 binary under emulation.
     if (-not [Environment]::Is64BitOperatingSystem) { throw 'Check needs 64-bit Windows.' }
     $name = "check-$version-x86_64-pc-windows-msvc"
@@ -47,11 +51,23 @@
         $bin = $env:CHECK_INSTALL_DIR
         if (-not $bin) { $bin = Join-Path $env:LOCALAPPDATA 'Programs\check\bin' }
         New-Item -ItemType Directory -Force -Path $bin | Out-Null
-        try {
-            Copy-Item -Force (Join-Path $source 'check.exe') (Join-Path $bin 'check.exe')
-        } catch {
-            throw "Cannot replace check.exe. Stop any running 'check' server or watcher and try again. $_"
+        # Windows cannot overwrite a running program, but it can rename one.
+        $exe = Join-Path $bin 'check.exe'
+        Get-ChildItem -Path $bin -Filter 'check.exe.*.old' -ErrorAction SilentlyContinue |
+            Remove-Item -Force -ErrorAction SilentlyContinue
+        $old = $null
+        if (Test-Path $exe) {
+            $old = "$exe.$([IO.Path]::GetRandomFileName()).old"
+            Move-Item -Force $exe $old
         }
+        try {
+            Copy-Item -Force (Join-Path $source 'check.exe') $exe
+        } catch {
+            if ($old) { Move-Item -Force $old $exe }
+            throw
+        }
+        # This fails while the old program still runs; the next install removes it.
+        if ($old) { Remove-Item -Force $old -ErrorAction SilentlyContinue }
         Write-Host "Installed $bin\check.exe"
 
         $skills = @(Join-Path $userHome '.agents')

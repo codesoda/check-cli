@@ -276,7 +276,10 @@ fn replacing_the_file_survives_concurrent_access() {
             .map(|o| String::from_utf8_lossy(&o.stderr).into_owned())
             .collect();
         let exists = d.path().join(".check.json").exists();
-        assert!(errors.is_empty(), "round {round}, file exists: {exists}: {errors:#?}");
+        assert!(
+            errors.is_empty(),
+            "round {round}, file exists: {exists}: {errors:#?}"
+        );
     }
     assert_eq!(run(d.path(), &["list", &p]).lines().count(), 160);
 }
