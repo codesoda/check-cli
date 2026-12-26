@@ -16,7 +16,7 @@ Check is shared working memory. State is `./.check.json` in the directory you ru
 
 Add an item before you ask about it, and give its ID in your message.
 
-Always write an item ID as a link to the item in the panel, never as plain text. The format is `<server URL>/<prefix>#<id>`, for example `[a1b2c3-0004](http://localhost:7345/a1b2c3#a1b2c3-0004)`. If you have no server URL for this workspace, run `check serve --port 0` in the background and use the URL it prints. Do not assume port 7345: another workspace may hold it.
+Always write an item ID as a link to the item in the panel, never as plain text. The format is `<server URL>/<prefix>#<id>`, for example `[a1b2c3-0004](http://localhost:7345/a1b2c3#a1b2c3-0004)`. To get the server URL, run `CHECK_NO_BROWSER=1 check open $P` in the background. It prints the panel URL and opens no browser. It reuses this workspace's server if one runs and starts one if not. Do not assume port 7345: another workspace may hold it.
 
 ```sh
 check add $P "Which session store?" --type question --assign user --options SQLite,Postgres --detail "Why it matters and what you recommend."
