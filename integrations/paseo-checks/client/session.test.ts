@@ -1,0 +1,262 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { setImmediate } from 'node:timers/promises';
+import { choices, type CheckItem, type CheckList, type Mutation, type MutationResult, type Snapshot } from '../shared/checks.ts';
+import { blocked, progress, scopeKey, startSession, watchSelection, type ViewState } from './session.ts';
+
+const scope = { hostId: 'local', workspaceId: 'A', tabId: 'checks' };
+const item: CheckItem = {
+  id: 'aaaaaa-0001', title: 'Ship?', revision: '1'.repeat(64), type: 'approval', status: 'open',
+  response: null, resolution: null, detail: null, parent: null, assignee: null,
+  comments: [], options: [], depends_on: [],
+};
+const list: CheckList = { prefix: 'aaaaaa', title: 'Release', archived: false, items: [item] };
+const ready: Snapshot = { status: 'ready', lists: [list] };
+const read = async () => ready;
+const neverWrite = async () => { throw Error('unexpected write'); };
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(done => { resolve = done; });
+  return { promise, resolve };
+}
+function view() {
+  const state: ViewState = {};
+  return { state, publish: (patch: ViewState) => Object.assign(state, patch) };
+}
+
+test('only a mounted, visible Explorer with this selected tab polls, one second after completion', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const first = deferred<Snapshot>();
+  let reads = 0;
+  let listener = () => {};
+  const explorer = { visible: false };
+  const pane = { kind: 'explorer', activeTabId: 'checks' };
+  const layout = {
+    get: () => ({ explorer, panes: [pane] }),
+    subscribe(fn: () => void) { listener = fn; return () => { listener = () => {}; }; },
+  };
+  const { state, publish } = view();
+  const unmount = watchSelection(layout, scope.tabId, () => startSession(scope,
+    async () => ++reads === 1 ? first.promise : ready, neverWrite, publish));
+  assert.equal(reads, 0);
+  explorer.visible = true;
+  listener();
+  listener();
+  t.mock.timers.tick(10000);
+  assert.equal(reads, 1);
+  first.resolve(ready);
+  await setImmediate();
+  assert.ok(state.submit);
+  t.mock.timers.tick(999);
+  assert.equal(reads, 1);
+  t.mock.timers.tick(1);
+  assert.equal(reads, 2);
+  pane.activeTabId = 'files';
+  listener();
+  await setImmediate();
+  t.mock.timers.tick(10000);
+  assert.equal(reads, 2);
+  pane.activeTabId = 'checks';
+  listener();
+  assert.equal(reads, 3);
+  await setImmediate();
+  explorer.visible = false;
+  listener();
+  t.mock.timers.tick(10000);
+  assert.equal(reads, 3);
+  explorer.visible = true;
+  listener();
+  await setImmediate();
+  unmount();
+  listener();
+  t.mock.timers.tick(10000);
+  assert.equal(reads, 4);
+});
+
+test('surface unmount stops a still-selected Explorer and invalidates its ready actions', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let reads = 0;
+  let writes = 0;
+  let subscribed = false;
+  const layout = {
+    get: () => ({ explorer: { visible: true }, panes: [{ kind: 'explorer', activeTabId: scope.tabId }] }),
+    subscribe() { subscribed = true; return () => { subscribed = false; }; },
+  };
+  const { state, publish } = view();
+  const unmount = watchSelection(layout, scope.tabId, () => startSession(scope,
+    async () => { reads++; return ready; }, async () => { writes++; return { status: 'applied' }; }, publish));
+  await setImmediate();
+  assert.ok(subscribed);
+  assert.ok(state.submit);
+  const submit = state.submit;
+  unmount();
+  assert.equal(subscribed, false);
+  submit(item, 'comment', 'obsolete action');
+  t.mock.timers.tick(10000);
+  await setImmediate();
+  assert.equal(writes, 0);
+  assert.equal(reads, 1);
+});
+
+test('read errors keep stale data read-only, back off, then recover normal cadence', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { state, publish } = view();
+  let reads = 0;
+  t.after(startSession(scope, async () => {
+    if (++reads === 2) throw Error('private details');
+    if (reads === 3) return { status: 'error', code: 'unsafe' };
+    return ready;
+  }, neverWrite, publish));
+  await setImmediate();
+  t.mock.timers.tick(1000);
+  await setImmediate();
+  assert.equal(state.submit, undefined);
+  assert.equal(state.lists, ready.lists);
+  assert.doesNotMatch(state.error!, /private/);
+  t.mock.timers.tick(1999);
+  assert.equal(reads, 2);
+  t.mock.timers.tick(1);
+  await setImmediate();
+  assert.match(state.error!, /Unsafe/);
+  t.mock.timers.tick(3999);
+  assert.equal(reads, 3);
+  t.mock.timers.tick(1);
+  await setImmediate();
+  assert.ok(state.submit);
+  assert.equal(state.error, undefined);
+  t.mock.timers.tick(1000);
+  assert.equal(reads, 5);
+});
+
+test('A → B → A waits for the obsolete read without publishing it; host and tab isolate identical IDs', async t => {
+  const old = deferred<Snapshot>();
+  const previous = view();
+  startSession(scope, () => old.promise, neverWrite, previous.publish)();
+  for (const other of [{ ...scope, workspaceId: 'B' }, { ...scope, hostId: 'remote' }, { ...scope, tabId: 'other' }]) {
+    assert.notEqual(scopeKey(scope), scopeKey(other));
+    const panel = view();
+    const stop = startSession(other, read, neverWrite, panel.publish);
+    await setImmediate();
+    assert.equal(panel.state.lists, ready.lists);
+    stop();
+  }
+  const current = view();
+  let reads = 0;
+  t.after(startSession(scope, async () => { reads++; return ready; }, neverWrite, current.publish));
+  assert.equal(reads, 0);
+  old.resolve({ status: 'ready', lists: [] });
+  await setImmediate();
+  assert.equal(previous.state.lists, undefined);
+  assert.equal(reads, 1);
+  assert.equal(current.state.lists, ready.lists);
+});
+
+test('pending writes stay on the original RPC, suppress double sends and discard obsolete completion', async t => {
+  const pending = deferred<MutationResult>();
+  const writes: Mutation[] = [];
+  const { state, publish } = view();
+  const stop = startSession(scope, read, async input => { writes.push(input); return pending.promise; }, publish);
+  await setImmediate();
+  const submit = state.submit!;
+  let cleared = false;
+  const send = () => submit(item, 'comment', '--yes\n世界', () => { cleared = true; });
+  send();
+  send();
+  stop();
+  send();
+  const current = view();
+  t.after(startSession(scope, read, neverWrite, current.publish));
+  await setImmediate();
+  assert.equal(current.state.submit, undefined);
+  pending.resolve({ status: 'applied' });
+  await setImmediate();
+  assert.ok(current.state.submit);
+  assert.equal(current.state.notice, undefined);
+  assert.equal(cleared, false);
+  assert.deepEqual(writes, [{ workspaceId: 'A', itemId: item.id, action: 'comment', expectedItem: item.revision, text: '--yes\n世界' }]);
+});
+
+test('a pre-submit poll cannot replace the post-submit snapshot or re-enable actions', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const old = deferred<Snapshot>();
+  const { state, publish } = view();
+  let reads = 0;
+  let applied = 0;
+  t.after(startSession(scope, async () => ++reads === 2 ? old.promise : ready,
+    async () => ({ status: 'applied' }), publish));
+  await setImmediate();
+  t.mock.timers.tick(1000);
+  state.submit!(item, 'choice', 'approved', () => { applied++; });
+  await setImmediate();
+  assert.equal(applied, 1);
+  assert.equal(state.submit, undefined);
+  assert.equal(reads, 2);
+  old.resolve({ status: 'error', code: 'missing' });
+  await setImmediate();
+  assert.equal(state.error, undefined);
+  assert.ok(state.submit);
+  assert.equal(reads, 3);
+});
+
+test('unknown, disconnect and rejection keep drafts, reread once and never replay writes', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { state, publish } = view();
+  let reads = 0;
+  let cleared = 0;
+  let writes = 0;
+  t.after(startSession(scope, async () => { reads++; return ready; }, async () => {
+    if (++writes === 1) throw Error('disconnected');
+    return writes === 2 ? { status: 'unknown' } : { status: 'rejected', code: 'stale' };
+  }, publish));
+  await setImmediate();
+  for (let i = 1; i <= 3; i++) {
+    state.submit!(item, 'respond', 'draft', () => { cleared++; });
+    assert.equal(state.submit, undefined);
+    await setImmediate();
+    assert.match(state.notice!, i < 3 ? /unknown/ : /Not saved/);
+    assert.equal(reads, i + 1);
+  }
+  t.mock.timers.tick(10000);
+  await setImmediate();
+  assert.equal(writes, 3);
+  assert.equal(cleared, 0);
+});
+
+test('only current options and valid Unicode drafts reach the three action routes', async t => {
+  assert.deepEqual(choices(item), [['Approve', 'approved'], ['Reject', 'rejected']]);
+  assert.deepEqual(choices({ type: 'followup', options: [] }).map(([, value]) => value), ['do now', 'create issue', 'defer', 'dismiss']);
+  assert.deepEqual(choices({ type: 'approval', options: ['Custom'] }), [['Custom', 'Custom']]);
+  const { state, publish } = view();
+  const writes: Mutation[] = [];
+  t.after(startSession(scope, read, async input => { writes.push(input); return { status: 'applied' }; }, publish));
+  await setImmediate();
+  const valid = '𐀀'.repeat(20000);
+  for (const invalid of [' ', '\u0000', '\ud800', valid + 'x']) state.submit!(item, 'respond', invalid, () => {});
+  state.submit!(item, 'choice', 'Approve', () => {});
+  state.submit!({ ...item, revision: '2'.repeat(64) }, 'comment', 'old', () => {});
+  assert.equal(writes.length, 0);
+  state.submit!(item, 'choice', 'approved', () => {});
+  await setImmediate();
+  state.submit!(item, 'respond', valid, () => {});
+  await setImmediate();
+  assert.deepEqual(writes.map(i => [i.action, i.text]), [['choice', 'approved'], ['respond', valid]]);
+});
+
+test('progress, blocked dependencies, answered, done and archived states', async () => {
+  const done = { ...item, id: 'bbbbbb-0001', status: 'done' as const };
+  const dependent = { ...item, depends_on: [done.id] };
+  assert.ok(blocked(dependent, new Map()));
+  assert.ok(!blocked(dependent, new Map([[done.id, done]])));
+  assert.deepEqual(progress({ ...list, items: [item, done, { ...item, response: 'yes' }] }), { done: 1, total: 3, waiting: 1 });
+  assert.equal(progress({ ...list, archived: true }).waiting, 0);
+  let writes = 0;
+  for (const locked of [{ ...list, archived: true }, { ...list, items: [done] }, { ...list, items: [] }]) {
+    const { state, publish } = view();
+    const stop = startSession(scope, async () => ({ status: 'ready', lists: [locked] }),
+      async () => { writes++; return { status: 'applied' }; }, publish);
+    await setImmediate();
+    state.submit!(locked.items[0] ?? item, 'comment', 'comment', () => {});
+    stop();
+  }
+  assert.equal(writes, 0);
+});

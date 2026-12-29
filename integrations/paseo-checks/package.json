@@ -1,0 +1,22 @@
+{
+  "name": "paseo-checks",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "files": ["paseo-plugin.json", "README.md", "index.client.tsx", "index.server.ts", "client/", "server/", "shared/", "!**/*.test.*"],
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "@getpaseo/plugin": "0.22.4",
+    "@getpaseo/client": "0.22.4",
+    "@getpaseo/protocol": "0.22.4",
+    "zod": "4.6.7",
+    "react": "19.1.0",
+    "react-native": "0.81.5",
+    "typescript": "5.9.3",
+    "@types/node": "24.19.5",
+    "@types/react": "19.1.17"
+  }
+}
