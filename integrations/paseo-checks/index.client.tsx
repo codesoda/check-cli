@@ -19,7 +19,7 @@ function Panel({ hostId, workspaceId, tabId, theme, drafts }: Scope & Pick<Plugi
       patch => setState(previous => ({ ...previous, ...patch })))),
   [hostId, workspaceId, tabId, layout, read, write]);
 
-  return <Checks state={state} colors={theme.colors} drafts={drafts} />;
+  return <Checks state={state} theme={theme} drafts={drafts} />;
 }
 
 export default function contribute(client: PluginClientContext) {
