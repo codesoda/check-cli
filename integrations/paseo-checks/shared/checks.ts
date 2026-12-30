@@ -6,10 +6,12 @@ const revision = z.string().regex(/^[a-f0-9]{64}$/);
 export const prefix = z.string().regex(/^[a-f0-9]{6,64}$/);
 export const itemId = z.string().regex(/^[a-f0-9]{6,64}-[0-9]{4,20}$/);
 
+export const MAX_TEXT_CODE_POINTS = 20_000;
+
 // Rust str::trim uses Unicode White_Space, unlike JS trim (notably U+FEFF).
-export const text = z.string().max(40_000).refine(value =>
+export const text = z.string().max(2 * MAX_TEXT_CODE_POINTS).refine(value =>
   /\P{White_Space}/u.test(value) && !/[\p{Cs}\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/u.test(value)
-  && Array.from(value).length <= 20_000);
+  && Array.from(value).length <= MAX_TEXT_CODE_POINTS);
 
 const line = (max: number) => z.string().min(1).max(2 * max).refine(value =>
   !/[\p{Cc}\p{Cs}\u2028\u2029]/u.test(value) && /\P{White_Space}/u.test(value)

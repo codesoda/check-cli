@@ -47,6 +47,15 @@ export function progress(list: CheckList) {
   };
 }
 
+export function partitionItems(items: readonly CheckItem[], drafts: ReadonlyMap<string, string>) {
+  const visible: CheckItem[] = [];
+  const folded: CheckItem[] = [];
+  for (const item of items) {
+    (item.status === 'done' && !drafts.get(item.id) ? folded : visible).push(item);
+  }
+  return { visible, folded };
+}
+
 export function blocked(item: CheckItem, items: Map<string, CheckItem>) {
   return item.status === 'open' && item.depends_on.some(id => items.get(id)?.status !== 'done');
 }

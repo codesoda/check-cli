@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import { choices, type CheckItem, type CheckList, type Mutation, type MutationResult, type Snapshot } from '../shared/checks.ts';
-import { blocked, progress, scopeKey, startSession, watchSelection, type ViewState } from './session.ts';
+import { blocked, partitionItems, progress, scopeKey, startSession, watchSelection, type ViewState } from './session.ts';
 
 const scope = { hostId: 'local', workspaceId: 'A', tabId: 'checks' };
 const item: CheckItem = {
@@ -240,6 +240,24 @@ test('only current options and valid Unicode drafts reach the three action route
   state.submit!(item, 'respond', valid, () => {});
   await setImmediate();
   assert.deepEqual(writes.map(i => [i.action, i.text]), [['choice', 'approved'], ['respond', valid]]);
+});
+
+test('a completed item with an unsent draft stays visible in source order', () => {
+  const drafted = { ...item, id: 'aaaaaa-0002' };
+  const ordinary = { ...item, id: 'aaaaaa-0003', status: 'done' as const };
+  const later = { ...item, id: 'aaaaaa-0004' };
+  const items = [item, ordinary, drafted, later];
+  const drafts = new Map([[drafted.id, 'Unsent answer'], [ordinary.id, '']]);
+  const before = partitionItems(items, drafts);
+  assert.deepEqual(before.visible.map(i => i.id), [item.id, drafted.id, later.id]);
+  assert.deepEqual(before.folded.map(i => i.id), [ordinary.id]);
+
+  const completed = items.map(i => i.id === drafted.id ? { ...i, status: 'done' as const } : i);
+  const after = partitionItems(completed, drafts);
+  assert.deepEqual(after.visible.map(i => i.id), before.visible.map(i => i.id));
+  assert.deepEqual(after.folded.map(i => i.id), [ordinary.id]);
+  assert.deepEqual(progress({ ...list, items: completed }), { done: 2, total: 4, waiting: 2 });
+  assert.deepEqual(partitionItems(completed, new Map()).folded.map(i => i.id), [ordinary.id, drafted.id]);
 });
 
 test('progress, blocked dependencies, answered, done and archived states', async () => {

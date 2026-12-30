@@ -2,8 +2,8 @@ import React from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Icon, ScrollView } from '@getpaseo/plugin/client/ui';
 import type { PluginTheme } from '@getpaseo/plugin';
-import { choices, text, type CheckItem, type CheckList } from '../shared/checks.ts';
-import { blocked, progress, waiting, type Submit, type ViewState } from './session.ts';
+import { choices, MAX_TEXT_CODE_POINTS, text, type CheckItem, type CheckList } from '../shared/checks.ts';
+import { blocked, partitionItems, progress, waiting, type Submit, type ViewState } from './session.ts';
 
 function Pill({ theme, label, icon, marker }: {
   theme: PluginTheme; label: string; icon?: string; marker?: string;
@@ -33,7 +33,7 @@ function Card({ item, archived, isBlocked, theme, submit, drafts, divided }: {
   drafts: Map<string, string>;
   item: CheckItem; archived: boolean; isBlocked: boolean; theme: PluginTheme; submit?: Submit; divided: boolean;
 }) {
-  const [expanded, setExpanded] = React.useState(!archived && waiting(item));
+  const [expanded, setExpanded] = React.useState(() => !!drafts.get(item.id) || (!archived && waiting(item)));
   const [draft, setDraft] = React.useState(() => drafts.get(item.id) ?? '');
   React.useLayoutEffect(() => {
     if (draft) drafts.set(item.id, draft);
@@ -85,7 +85,7 @@ function Card({ item, archived, isBlocked, theme, submit, drafts, divided }: {
           <TextInput accessibilityLabel={`Answer or comment for ${item.id}`} placeholder="Answer or comment"
             placeholderTextColor={colors.foregroundMuted} value={draft} onChangeText={setDraft} multiline
             style={[styles.input, body, { backgroundColor: colors.surface0, borderColor: colors.border }]} />
-          {!!draft && !valid && <Text style={meta}>Enter 1–20,000 characters, not just spaces, without control characters.</Text>}
+          {!!draft && !valid && <Text style={meta}>Enter up to {MAX_TEXT_CODE_POINTS.toLocaleString('en-US')} characters. Use non-blank text without unsupported characters.</Text>}
           <View style={styles.wrap}>
             <Button theme={theme} label="Respond" disabled={!valid || !submit} onPress={() => send('respond')} />
             <Button theme={theme} label="Comment" disabled={!valid || !submit} onPress={() => send('comment')} />
@@ -102,8 +102,7 @@ function ListSection({ list, theme, allItems, submit, drafts }: {
   const [showCompleted, setShowCompleted] = React.useState(false);
   const { colors, fontSize } = theme;
   const counts = progress(list);
-  const open = list.items.filter(item => item.status === 'open');
-  const completed = list.items.filter(item => item.status === 'done');
+  const { visible, folded } = partitionItems(list.items, drafts);
   const group = { borderColor: colors.border, backgroundColor: colors.surface1 };
   function row(item: CheckItem, index: number) {
     return <Card key={item.id} item={item} archived={list.archived} drafts={drafts} divided={index > 0}
@@ -120,17 +119,17 @@ function ListSection({ list, theme, allItems, submit, drafts }: {
       {list.archived && <Pill theme={theme} label="Archived · read-only" icon="Archive" />}
     </View>
     <View style={[styles.group, group]}>
-      {open.length ? open.map(row) : <Text style={{ color: colors.foregroundMuted, fontSize: fontSize?.base ?? 14, padding: 10 }}>
-        {completed.length ? 'No open items.' : 'No items yet.'}
+      {visible.length ? visible.map(row) : <Text style={{ color: colors.foregroundMuted, fontSize: fontSize?.base ?? 14, padding: 10 }}>
+        {folded.length ? 'No open items.' : 'No items yet.'}
       </Text>}
-      {completed.length > 0 && <>
+      {folded.length > 0 && <>
         <Pressable accessibilityRole="button" accessibilityState={{ expanded: showCompleted }}
           onPress={() => setShowCompleted(!showCompleted)}
           style={({ pressed }) => [styles.completed, { borderColor: colors.border }, pressed && { backgroundColor: colors.surface2 }]}>
           <Icon name={showCompleted ? 'ChevronDown' : 'ChevronRight'} size={14} color={colors.foregroundMuted} />
-          <Text style={{ flexShrink: 1, color: colors.foregroundMuted, fontSize: fontSize?.base ?? 14 }}>Completed ({completed.length})</Text>
+          <Text style={{ flexShrink: 1, color: colors.foregroundMuted, fontSize: fontSize?.base ?? 14 }}>Completed ({folded.length})</Text>
         </Pressable>
-        {showCompleted && completed.map((item, index) => row(item, index + 1))}
+        {showCompleted && folded.map((item, index) => row(item, index + visible.length + 1))}
       </>}
     </View>
   </View>;

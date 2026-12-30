@@ -2,7 +2,7 @@
 
 Workspace Checks shows the workspace’s Check lists in Paseo’s Explorer, next to Files and Changes. On compact screens, use the Explorer overlay. Chats in the same workspace share checks. Separate worktrees use separate files.
 
-Each item shows its status and assignee. Open items appear first, and completed items are folded into a **Completed** section you can expand.
+Each item shows its status and assignee. Open items appear first. Expand **Completed** to see finished items. If an item is completed while you have a draft, the draft stays visible as read-only text.
 
 Choose a response option, type a response, or post a comment. Responding does not complete an item. The panel does not create, complete, reopen, or edit items. Use the Check CLI for those actions.
 
