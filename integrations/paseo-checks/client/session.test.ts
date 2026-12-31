@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import { choices, MAX_TEXT_CODE_POINTS, type CheckItem, type CheckList, type Mutation, type MutationResult, type Snapshot } from '../shared/checks.ts';
-import { blocked, partitionItems, progress, scopeKey, startSession, watchSelection, type ViewState } from './session.ts';
+import { blocked, cacheDraft, partitionItems, progress, scopeKey, startSession, watchSelection, type ViewState } from './session.ts';
 
 const scope = { hostId: 'local', workspaceId: 'A', tabId: 'checks' };
 const item: CheckItem = {
@@ -255,6 +255,19 @@ test('completed items retain copyable text even when it cannot be sent', () => {
     const drafts = new Map([[done.id, draft]]);
     assert.deepEqual(partitionItems([done], drafts), { visible: [done], folded: [] });
     assert.equal(drafts.get(done.id), draft);
+  }
+});
+
+test('cached drafts drop blank replacements but retain substantive invalid text', () => {
+  const drafts = new Map<string, string>();
+  for (const blank of ['', ' \t\n\u0085\u2003', '\u0000\u001f\u007f\u009f', '\ud800', ' \udfff\u0000']) {
+    cacheDraft(drafts, item.id, 'saved answer');
+    cacheDraft(drafts, item.id, blank);
+    assert.equal(drafts.has(item.id), false);
+  }
+  for (const substantive of ['\u0000notes\ud800', 'x'.repeat(MAX_TEXT_CODE_POINTS + 1)]) {
+    cacheDraft(drafts, item.id, substantive);
+    assert.equal(drafts.get(item.id), substantive);
   }
 });
 

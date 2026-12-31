@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Icon, ScrollView } from '@getpaseo/plugin/client/ui';
 import type { PluginTheme } from '@getpaseo/plugin';
 import { choices, MAX_TEXT_CODE_POINTS, text, type CheckItem, type CheckList } from '../shared/checks.ts';
-import { blocked, hasDraftText, partitionItems, progress, waiting, type Submit, type ViewState } from './session.ts';
+import { blocked, cacheDraft, hasDraftText, partitionItems, progress, waiting, type Submit, type ViewState } from './session.ts';
 
 function Pill({ theme, label, icon, marker }: {
   theme: PluginTheme; label: string; icon?: string; marker?: string;
@@ -36,8 +36,7 @@ function Card({ item, archived, isBlocked, theme, submit, drafts, divided, onDis
   const [expanded, setExpanded] = React.useState(() => hasDraftText(drafts.get(item.id)) || (!archived && waiting(item)));
   const [draft, setDraft] = React.useState(() => drafts.get(item.id) ?? '');
   React.useLayoutEffect(() => {
-    if (draft) drafts.set(item.id, draft);
-    else drafts.delete(item.id);
+    cacheDraft(drafts, item.id, draft);
   }, [drafts, item.id, draft]);
   const { colors } = theme;
   const done = item.status === 'done';

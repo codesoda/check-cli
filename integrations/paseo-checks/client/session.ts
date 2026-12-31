@@ -52,6 +52,11 @@ export function hasDraftText(draft: string | undefined) {
   return /[^\p{White_Space}\p{Cc}\p{Cs}]/u.test(draft ?? '');
 }
 
+export function cacheDraft(drafts: Map<string, string>, id: string, draft: string) {
+  if (hasDraftText(draft)) drafts.set(id, draft);
+  else drafts.delete(id);
+}
+
 export function partitionItems(items: readonly CheckItem[], drafts: ReadonlyMap<string, string>) {
   const visible: CheckItem[] = [];
   const folded: CheckItem[] = [];
