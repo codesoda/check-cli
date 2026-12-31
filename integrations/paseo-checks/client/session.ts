@@ -47,11 +47,16 @@ export function progress(list: CheckList) {
   };
 }
 
+// Keep text worth copying even when it cannot be sent as-is.
+export function hasDraftText(draft: string | undefined) {
+  return /[^\p{White_Space}\p{Cc}\p{Cs}]/u.test(draft ?? '');
+}
+
 export function partitionItems(items: readonly CheckItem[], drafts: ReadonlyMap<string, string>) {
   const visible: CheckItem[] = [];
   const folded: CheckItem[] = [];
   for (const item of items) {
-    (item.status === 'done' && !drafts.get(item.id) ? folded : visible).push(item);
+    (item.status === 'done' && !hasDraftText(drafts.get(item.id)) ? folded : visible).push(item);
   }
   return { visible, folded };
 }

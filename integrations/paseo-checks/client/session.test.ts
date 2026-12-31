@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
-import { choices, type CheckItem, type CheckList, type Mutation, type MutationResult, type Snapshot } from '../shared/checks.ts';
+import { choices, MAX_TEXT_CODE_POINTS, type CheckItem, type CheckList, type Mutation, type MutationResult, type Snapshot } from '../shared/checks.ts';
 import { blocked, partitionItems, progress, scopeKey, startSession, watchSelection, type ViewState } from './session.ts';
 
 const scope = { hostId: 'local', workspaceId: 'A', tabId: 'checks' };
@@ -242,7 +242,23 @@ test('only current options and valid Unicode drafts reach the three action route
   assert.deepEqual(writes.map(i => [i.action, i.text]), [['choice', 'approved'], ['respond', valid]]);
 });
 
-test('a completed item with an unsent draft stays visible in source order', () => {
+test('blank, control-only and unpaired surrogate drafts do not keep completed items visible', () => {
+  const done = { ...item, status: 'done' as const };
+  for (const draft of ['', ' \t\n\u0085\u2003', '\u0000\u001f\u007f\u009f', '\ud800', ' \udfff\u0000']) {
+    assert.deepEqual(partitionItems([done], new Map([[done.id, draft]])), { visible: [], folded: [done] });
+  }
+});
+
+test('completed items retain copyable text even when it cannot be sent', () => {
+  const done = { ...item, status: 'done' as const };
+  for (const draft of ['𐀀', '\u0000notes\ud800', 'x'.repeat(MAX_TEXT_CODE_POINTS + 1)]) {
+    const drafts = new Map([[done.id, draft]]);
+    assert.deepEqual(partitionItems([done], drafts), { visible: [done], folded: [] });
+    assert.equal(drafts.get(done.id), draft);
+  }
+});
+
+test('a completed item stays in source order until its draft is discarded', () => {
   const drafted = { ...item, id: 'aaaaaa-0002' };
   const ordinary = { ...item, id: 'aaaaaa-0003', status: 'done' as const };
   const later = { ...item, id: 'aaaaaa-0004' };
@@ -257,7 +273,11 @@ test('a completed item with an unsent draft stays visible in source order', () =
   assert.deepEqual(after.visible.map(i => i.id), before.visible.map(i => i.id));
   assert.deepEqual(after.folded.map(i => i.id), [ordinary.id]);
   assert.deepEqual(progress({ ...list, items: completed }), { done: 2, total: 4, waiting: 2 });
-  assert.deepEqual(partitionItems(completed, new Map()).folded.map(i => i.id), [ordinary.id, drafted.id]);
+
+  drafts.delete(drafted.id);
+  const discarded = partitionItems(completed, drafts);
+  assert.deepEqual(discarded.visible.map(i => i.id), [item.id, later.id]);
+  assert.deepEqual(discarded.folded.map(i => i.id), [ordinary.id, drafted.id]);
 });
 
 test('progress, blocked dependencies, answered, done and archived states', async () => {
