@@ -2,8 +2,8 @@ import React from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Icon, ScrollView } from '@getpaseo/plugin/client/ui';
 import type { PluginTheme } from '@getpaseo/plugin';
-import { choices, text, type CheckItem, type CheckList } from '../shared/checks.ts';
-import { blocked, progress, waiting, type Submit, type ViewState } from './session.ts';
+import { choices, MAX_TEXT_CODE_POINTS, text, type CheckItem, type CheckList } from '../shared/checks.ts';
+import { blocked, cacheDraft, hasDraftText, partitionItems, progress, waiting, type Submit, type ViewState } from './session.ts';
 
 function Pill({ theme, label, icon, marker }: {
   theme: PluginTheme; label: string; icon?: string; marker?: string;
@@ -29,18 +29,18 @@ function Button({ theme, label, disabled, onPress, selected }: {
   </Pressable>;
 }
 
-function Card({ item, archived, isBlocked, theme, submit, drafts, divided }: {
-  drafts: Map<string, string>;
+function Card({ item, archived, isBlocked, theme, submit, drafts, divided, onDiscard }: {
+  drafts: Map<string, string>; onDiscard: () => void;
   item: CheckItem; archived: boolean; isBlocked: boolean; theme: PluginTheme; submit?: Submit; divided: boolean;
 }) {
-  const [expanded, setExpanded] = React.useState(!archived && waiting(item));
+  const [expanded, setExpanded] = React.useState(() => hasDraftText(drafts.get(item.id)) || (!archived && waiting(item)));
   const [draft, setDraft] = React.useState(() => drafts.get(item.id) ?? '');
   React.useLayoutEffect(() => {
-    if (draft) drafts.set(item.id, draft);
-    else drafts.delete(item.id);
+    cacheDraft(drafts, item.id, draft);
   }, [drafts, item.id, draft]);
   const { colors } = theme;
   const done = item.status === 'done';
+  const retained = (done || archived) && hasDraftText(draft);
   const needsYou = !archived && waiting(item);
   const answered = item.response !== null;
   const state = done ? 'Completed' : needsYou ? 'Waiting for you' : answered ? 'Answered' : isBlocked ? 'Blocked' : 'Open';
@@ -51,6 +51,11 @@ function Card({ item, archived, isBlocked, theme, submit, drafts, divided }: {
   const options = choices(item);
   const body = { color: colors.foreground, fontSize: theme.fontSize?.base ?? 14 };
   const meta = { color: colors.foregroundMuted, fontSize: theme.fontSize?.sm ?? 12 };
+  function discard() {
+    drafts.delete(item.id);
+    setDraft('');
+    onDiscard();
+  }
   function send(action: 'respond' | 'comment') {
     submit?.(item, action, draft, () => setDraft(current => current === draft ? '' : current));
   }
@@ -65,6 +70,7 @@ function Card({ item, archived, isBlocked, theme, submit, drafts, divided }: {
         <View style={styles.wrap}>
           <Pill theme={theme} label={state} icon={done ? 'Check' : undefined} marker={marker} />
           <Pill theme={theme} label={owner} icon={ownerIcon} marker={item.assignee === 'user' ? colors.accent : undefined} />
+          {!expanded && retained && <Pill theme={theme} label="Unsent draft" marker={colors.statusWarning} />}
           {isBlocked && state !== 'Blocked' && <Pill theme={theme} label="Blocked" marker={colors.statusWarning} />}
         </View>
         <Text style={meta}>{item.type} · {item.id}{item.comments.length > 0 ? ` · ${item.comments.length} ${item.comments.length === 1 ? 'comment' : 'comments'}` : ''}</Text>
@@ -76,7 +82,10 @@ function Card({ item, archived, isBlocked, theme, submit, drafts, divided }: {
         {item.comments.map((note, index) => <Text selectable key={index} style={body}>{note.actor}: {note.text}</Text>)}
         {item.response !== null && <Text selectable style={body}>Response: {item.response}</Text>}
         {item.resolution !== null && <Text selectable style={body}>Resolution: {item.resolution}</Text>}
-        {done || archived ? (!!draft && <Text selectable style={body}>Unsent draft: {draft}</Text>) : <>
+        {done || archived ? (retained && <>
+          <Text selectable style={body}>Unsent draft: {draft}</Text>
+          <Button theme={theme} label="Discard draft" disabled={false} onPress={discard} />
+        </>) : <>
           {options.length > 0 && <View style={styles.wrap}>
             {options.map(([label, value], index) => <Button key={index} label={label} theme={theme}
               selected={item.response === value} disabled={!submit}
@@ -85,7 +94,7 @@ function Card({ item, archived, isBlocked, theme, submit, drafts, divided }: {
           <TextInput accessibilityLabel={`Answer or comment for ${item.id}`} placeholder="Answer or comment"
             placeholderTextColor={colors.foregroundMuted} value={draft} onChangeText={setDraft} multiline
             style={[styles.input, body, { backgroundColor: colors.surface0, borderColor: colors.border }]} />
-          {!!draft && !valid && <Text style={meta}>Enter 1–20,000 characters, not just spaces, without control characters.</Text>}
+          {!!draft && !valid && <Text style={meta}>Enter up to {MAX_TEXT_CODE_POINTS.toLocaleString('en-US')} characters. Use non-blank text without unsupported characters.</Text>}
           <View style={styles.wrap}>
             <Button theme={theme} label="Respond" disabled={!valid || !submit} onPress={() => send('respond')} />
             <Button theme={theme} label="Comment" disabled={!valid || !submit} onPress={() => send('comment')} />
@@ -99,14 +108,14 @@ function Card({ item, archived, isBlocked, theme, submit, drafts, divided }: {
 function ListSection({ list, theme, allItems, submit, drafts }: {
   list: CheckList; theme: PluginTheme; allItems: Map<string, CheckItem>; submit?: Submit; drafts: Map<string, string>;
 }) {
+  const [, repartition] = React.useReducer(n => n + 1, 0);
   const [showCompleted, setShowCompleted] = React.useState(false);
   const { colors, fontSize } = theme;
   const counts = progress(list);
-  const open = list.items.filter(item => item.status === 'open');
-  const completed = list.items.filter(item => item.status === 'done');
+  const { visible, folded } = partitionItems(list.items, drafts);
   const group = { borderColor: colors.border, backgroundColor: colors.surface1 };
   function row(item: CheckItem, index: number) {
-    return <Card key={item.id} item={item} archived={list.archived} drafts={drafts} divided={index > 0}
+    return <Card key={item.id} item={item} archived={list.archived} drafts={drafts} onDiscard={repartition} divided={index > 0}
       isBlocked={blocked(item, allItems)} theme={theme} submit={submit} />;
   }
   return <View style={styles.section}>
@@ -120,17 +129,17 @@ function ListSection({ list, theme, allItems, submit, drafts }: {
       {list.archived && <Pill theme={theme} label="Archived · read-only" icon="Archive" />}
     </View>
     <View style={[styles.group, group]}>
-      {open.length ? open.map(row) : <Text style={{ color: colors.foregroundMuted, fontSize: fontSize?.base ?? 14, padding: 10 }}>
-        {completed.length ? 'No open items.' : 'No items yet.'}
+      {visible.length ? visible.map(row) : <Text style={{ color: colors.foregroundMuted, fontSize: fontSize?.base ?? 14, padding: 10 }}>
+        {folded.length ? 'No open items.' : 'No items yet.'}
       </Text>}
-      {completed.length > 0 && <>
+      {folded.length > 0 && <>
         <Pressable accessibilityRole="button" accessibilityState={{ expanded: showCompleted }}
           onPress={() => setShowCompleted(!showCompleted)}
           style={({ pressed }) => [styles.completed, { borderColor: colors.border }, pressed && { backgroundColor: colors.surface2 }]}>
           <Icon name={showCompleted ? 'ChevronDown' : 'ChevronRight'} size={14} color={colors.foregroundMuted} />
-          <Text style={{ flexShrink: 1, color: colors.foregroundMuted, fontSize: fontSize?.base ?? 14 }}>Completed ({completed.length})</Text>
+          <Text style={{ flexShrink: 1, color: colors.foregroundMuted, fontSize: fontSize?.base ?? 14 }}>Completed ({folded.length})</Text>
         </Pressable>
-        {showCompleted && completed.map((item, index) => row(item, index + 1))}
+        {showCompleted && folded.map((item, index) => row(item, index + visible.length + 1))}
       </>}
     </View>
   </View>;

@@ -47,6 +47,25 @@ export function progress(list: CheckList) {
   };
 }
 
+// Keep text worth copying even when it cannot be sent as-is.
+export function hasDraftText(draft: string | undefined) {
+  return /[^\p{White_Space}\p{Cc}\p{Cs}]/u.test(draft ?? '');
+}
+
+export function cacheDraft(drafts: Map<string, string>, id: string, draft: string) {
+  if (hasDraftText(draft)) drafts.set(id, draft);
+  else drafts.delete(id);
+}
+
+export function partitionItems(items: readonly CheckItem[], drafts: ReadonlyMap<string, string>) {
+  const visible: CheckItem[] = [];
+  const folded: CheckItem[] = [];
+  for (const item of items) {
+    (item.status === 'done' && !hasDraftText(drafts.get(item.id)) ? folded : visible).push(item);
+  }
+  return { visible, folded };
+}
+
 export function blocked(item: CheckItem, items: Map<string, CheckItem>) {
   return item.status === 'open' && item.depends_on.some(id => items.get(id)?.status !== 'done');
 }
